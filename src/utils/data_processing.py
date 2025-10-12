@@ -1,10 +1,9 @@
+# src/utils/data_processing.py
 import pandas as pd
 import numpy as np
-import os
-from datetime import datetime
-import time
-from nsepython import equity_history 
-from config.config import FILE_PATHS 
+from nsepython import equity_history # Kept in case original intent was to re-implement
+
+# --- Removed unused imports: os, datetime, time, FILE_PATHS from config.config ---
 
 # -----------------------------------------------------------
 # Functions related to OI and Delivery are REMOVED (returns np.nan)
@@ -39,11 +38,9 @@ def calculate_vwap_gap(historical_prices):
         return np.nan
         
     vwap = df['PV'].sum() / total_volume
-    current_price = historical_prices['Close'].iloc[-1]
     
-    if vwap == 0:
-        return np.nan
-        
-    gap_pct = (current_price / vwap - 1) * 100
+    # Calculate the percentage gap between the last closing price and the VWAP
+    last_close = df['Close'].iloc[-1]
+    vwap_gap_pct = ((last_close - vwap) / vwap) * 100
     
-    return gap_pct
+    return vwap_gap_pct

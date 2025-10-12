@@ -12,7 +12,6 @@ def normalize_to_100(series, min_val, max_val):
     normalized = 100 * (series - min_val) / (max_val - min_val)
     return normalized.clip(0, 100)
 
-# --- Updated Function: generate_bias_signal (for Institutional Score) ---
 def generate_bias_signal(score):
     """
     Generates the long-term sentiment signal based on the Institutional Score (Flow).
@@ -25,7 +24,6 @@ def generate_bias_signal(score):
         return 'Weak / Caution' 
     return 'Data Inadequate'
 
-# --- NEW Function: generate_mtf_bias_signal (for Multi-Timeframe Score) ---
 def generate_mtf_bias_signal(score):
     """
     Generates a clear Multi-Timeframe (MTF) sentiment signal based on the blended score.
@@ -41,47 +39,43 @@ def generate_mtf_bias_signal(score):
     else:
         return 'Neutral'
 
-# --- Updated Function Signature with MTF Weight ---
 def compute_institutional_score(df, mtf_weight=0.25):
     """
-    Computes the Institutional Score (0-100) based on weighted normalized metrics.
-    Also computes the Multi-Timeframe Score (MTF) by blending the Inst. Score 
-    with normalized 30-day momentum.
+    Computes the Institutional Score (0-100) and the Multi-Timeframe Score (MTF)
+    by blending the Inst. Score with normalized 30-day momentum.
     """
     
     # --- 1. Normalization (Scaling inputs to a 0-100 score) ---
-    
-    # N_Momentum is the short-term component for the MTF Score
     df['N_Momentum'] = normalize_to_100(df['Momentum30'], -10, 20)
-    df['N_OBV'] = normalize_to_100(df['OBVTrend'], -0.5, 0.5)
     
-    # VWAPGap: Scoring higher when close to zero, dropping score if gap is large.
-    # Max allowed gap for full score reduction is 2%
+    # **FIXED:** Adjusted OBVTrend normalization range to -5.0 to 5.0 for better score distribution
+    df['N_OBV'] = normalize_to_100(df['OBVTrend'], -5.0, 5.0) 
+    
+    # VWAPGap: Scoring higher when close to zero. Max allowed gap for full score reduction is 2%
     df['N_VWAP'] = 100 * (1 - (np.abs(df['VWAPGap']) / 2).clip(0, 1))
+
+    # Delivery & OI 
+    df['N_Delivery'] = normalize_to_100(df['DeliveryPct'], 40, 80)
+    df['N_OI'] = normalize_to_100(df['OIChangePct'], -10, 20)
     
     # --- 2. Weighted Sum for Institutional Score ---
-    
-    # Weights for the remaining components (normalized to 1.0)
     weights = {
-        'N_Momentum': 0.33,
-        'N_OBV': 0.33,
-        'N_VWAP': 0.34
+        'N_OBV': 0.4,       
+        'N_VWAP': 0.2,      
+        'N_Delivery': 0.2,  
+        'N_OI': 0.2         
     }
     
-    # Create DataFrame of normalized scores
-    score_df = df[['N_Momentum', 'N_OBV', 'N_VWAP']].copy()
-    
+    score_cols = list(weights.keys())
+    score_df = df[score_cols].copy() 
+
     # Calculate the Total available weight for each row
     total_available_weight = pd.Series(0.0, index=df.index)
     
     for col, weight in weights.items():
-        # Add the weight only if the normalized score is NOT NaN
         total_available_weight += np.where(score_df[col].notna(), weight, 0)
-        
-        # Multiply score by its weight, replacing NaN scores with 0 for the numerator sum
         score_df[col] = score_df[col].fillna(0) * weight
 
-    # Calculate the numerator (weighted sum of available scores)
     numerator = score_df.sum(axis=1)
     
     # Calculate the final Institutional Score
@@ -94,17 +88,16 @@ def compute_institutional_score(df, mtf_weight=0.25):
     # --- 3. Add Institutional Bias Signal ---
     df['BiasSignal'] = df['InstitutionalScore'].apply(generate_bias_signal)
     
-    # --- 4. Multi-Timeframe Score Calculation (NEW) ---
-    # Blends Institutional Score (Long-term Flow) with N_Momentum (Short-term Technicals)
+    # --- 4. Multi-Timeframe Score Calculation ---
     df['MTFScore'] = (
         df['InstitutionalScore'] * (1 - mtf_weight) + 
-        df['N_Momentum'].fillna(50) * mtf_weight # Use 50 (neutral) if Momentum is missing
+        df['N_Momentum'].fillna(50) * mtf_weight 
     ).clip(0, 100).round(4)
 
-    # --- 5. Add MTF Bias Signal (NEW) ---
+    # --- 5. Add MTF Bias Signal ---
     df['MTFBiasSignal'] = df['MTFScore'].apply(generate_mtf_bias_signal)
 
-    # --- 6. Cleanup ---
-    df = df.drop(columns=[col for col in df.columns if col.startswith('N_')], errors='ignore')
-    
+    # --- CLEANUP: Remove intermediate normalized columns ---
+    df.drop(columns=['N_Momentum', 'N_OBV', 'N_VWAP', 'N_Delivery', 'N_OI'], inplace=True, errors='ignore')
+
     return df
